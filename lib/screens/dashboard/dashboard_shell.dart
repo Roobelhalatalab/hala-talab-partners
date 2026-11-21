@@ -28,20 +28,37 @@ class _AccountHomeScreenState extends State<_AccountHomeScreen> {
   }
 
   Future<void> _ringForNewOrder(Map<String, dynamic> order) async {
-    if (defaultTargetPlatform != TargetPlatform.android) return;
+    if (defaultTargetPlatform != TargetPlatform.android || !mounted) return;
     final orderId = order['id']?.toString() ?? '';
-    if (orderId.isEmpty || !_recentAlarmOrderIds.add(orderId)) return;
-    // Avoid unbounded in-memory IDs over long merchant sessions.
-    if (_recentAlarmOrderIds.length > 100) _recentAlarmOrderIds.clear();
+    if (orderId.isEmpty || _recentAlarmOrderIds.contains(orderId)) return;
+    // Use already-loaded settings: a network request must never delay or
+    // silently suppress the sound for an incoming order.
+    final raw = _store?['order_notification_settings'];
+    final settings = raw is Map ? raw : const <String, dynamic>{};
+    if (settings['new_orders'] == false || settings['sound'] == false) return;
     try {
-      // Respect the store's existing notification switches.
-      final currentStore = await AuthService.instance.getCurrentStore();
-      if (!mounted) return;
-      final raw = currentStore?['order_notification_settings'];
-      final settings = raw is Map ? raw : const <String, dynamic>{};
-      if (settings['new_orders'] == false || settings['sound'] == false) return;
-      await _orderAlarm.invokeMethod<void>('start');
-    } catch (_) { /* Realtime and normal push must never fail due to audio. */ }
+      await _orderAlarm.invokeMethod<void>('start', {'orderId': orderId});
+      _recentAlarmOrderIds.add(orderId);
+      if (_recentAlarmOrderIds.length > 100) _recentAlarmOrderIds.clear();
+    } catch (error) {
+      debugPrint('HalaOrderAlarm: native start failed for $orderId: $error');
+    }
+  }
+
+  Future<void> _configureNativeMerchantRing() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    final storeId = _store?['id']?.toString() ?? '';
+    final raw = _store?['order_notification_settings'];
+    final settings = raw is Map ? raw : const <String, dynamic>{};
+    final enabled = storeId.isNotEmpty &&
+        settings['new_orders'] != false && settings['sound'] != false;
+    try {
+      await _orderAlarm.invokeMethod<void>('configureMerchant', {
+        'storeId': storeId, 'enabled': enabled,
+      });
+    } catch (error) {
+      debugPrint('HalaOrderAlarm: configure failed: $error');
+    }
   }
 
   int _selectedIndex = 0;
@@ -50,21 +67,45 @@ class _AccountHomeScreenState extends State<_AccountHomeScreen> {
   bool _updatingOpenStatus = false;
   int _unreadNotifications = 0;
   Timer? _notificationsTimer;
+  Timer? _alarmOrdersTimer;
+  StreamSubscription<PartnerPushEvent>? _orderPushSubscription;
+  Set<String>? _lastPendingOrderIds;
+  bool _checkingPendingOrders = false;
+
   RealtimeChannel? _notificationsChannel;
 
   @override
   void initState() {
     super.initState();
     _store = widget.store == null ? null : Map<String, dynamic>.from(widget.store!);
+    unawaited(_configureNativeMerchantRing());
     _refreshUnreadNotifications();
     _startRealtimeNotifications();
+    // FCM is the confirmed delivery path for incoming orders. Listen to it
+    // directly instead of depending exclusively on Realtime INSERT events.
+    _orderPushSubscription = PushNotificationService.instance.events.listen((event) {
+      if (!mounted || event.openedByUser || event.orderId.isEmpty) return;
+      if (event.notificationType == 'new_order') {
+        unawaited(_ringForNewOrder({'id': event.orderId}));
+      } else if (event.notificationType.contains('cancel')) {
+        unawaited(_checkNewPendingOrders());
+      }
+    });
+    // Realtime INSERT can be unavailable while push notifications still work.
+    // Compare pending order IDs as a foreground fallback without alarming for
+    // existing orders on the initial snapshot.
+    unawaited(_checkNewPendingOrders());
+    _alarmOrdersTimer = Timer.periodic(
+      const Duration(seconds: 12), (_) => unawaited(_checkNewPendingOrders()));
     _notificationsTimer = Timer.periodic(const Duration(seconds: 30), (_) => _refreshUnreadNotifications());
   }
 
   @override
   void dispose() {
     _notificationsTimer?.cancel();
-    unawaited(_stopOrderAlarm());
+    _alarmOrdersTimer?.cancel();
+    _orderPushSubscription?.cancel();
+    // Keep the native ring running while a merchant order is pending.
     final channel = _notificationsChannel;
     if (channel != null) {
       Supabase.instance.client.removeChannel(channel);
@@ -75,7 +116,6 @@ class _AccountHomeScreenState extends State<_AccountHomeScreen> {
 
   void _selectIndex(int index, {bool remember = true}) {
     if (index == _selectedIndex) return;
-    if (index == 1) unawaited(_stopOrderAlarm());
     setState(() {
       if (remember) {
         _navigationHistory.remove(index);
@@ -83,6 +123,41 @@ class _AccountHomeScreenState extends State<_AccountHomeScreen> {
       }
       _selectedIndex = index;
     });
+  }
+
+  Future<void> _checkNewPendingOrders() async {
+    if (_checkingPendingOrders || !mounted || defaultTargetPlatform != TargetPlatform.android) return;
+    _checkingPendingOrders = true;
+    try {
+      final storeId = _store?['id']?.toString();
+      if (storeId == null || storeId.isEmpty) return;
+      final data = await Supabase.instance.client
+          .from('orders')
+          .select('id,status,created_at')
+          .eq('store_id', storeId)
+          .eq('status', 'pending')
+          .order('created_at', ascending: false)
+          .limit(50);
+      if (!mounted) return;
+      final current = <String>{};
+      for (final item in data) {
+        final id = item['id']?.toString();
+        if (id != null && id.isNotEmpty) current.add(id);
+      }
+      final previous = _lastPendingOrderIds;
+      _lastPendingOrderIds = current;
+      if (previous == null) return; // Do not ring for pre-existing orders.
+      final added = current.difference(previous);
+      if (added.isNotEmpty) {
+        await _ringForNewOrder({'id': added.first});
+      } else if (current.isEmpty && previous.isNotEmpty) {
+        await _stopOrderAlarm();
+      }
+    } catch (_) {
+      // Keep normal orders and notifications operational on polling failure.
+    } finally {
+      _checkingPendingOrders = false;
+    }
   }
 
   Future<void> _startRealtimeNotifications() async {
@@ -141,6 +216,20 @@ class _AccountHomeScreenState extends State<_AccountHomeScreen> {
                   ),
                 );
               Future<void>.delayed(const Duration(milliseconds: 350), _refreshUnreadNotifications);
+            },
+          )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.update,
+            schema: 'public',
+            table: 'orders',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'store_id',
+              value: storeId,
+            ),
+            callback: (payload) {
+              final status = payload.newRecord['status']?.toString() ?? '';
+              if (status != 'pending') unawaited(_checkNewPendingOrders());
             },
           )
           .onPostgresChanges(

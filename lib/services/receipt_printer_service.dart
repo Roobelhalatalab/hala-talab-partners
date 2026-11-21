@@ -816,6 +816,31 @@ class ReceiptPrinterService {
       'phone',
       'phone_number',
     ]));
+    // Delivery zone and charged fee are read from the saved order, never from
+    // the store's current fee settings. The order total already includes the
+    // delivery charge; do not add it a second time.
+    final zoneRaw = _firstText(order, const [
+      'delivery_area_name',
+      'delivery_zone_name',
+      'delivery_zone',
+      'zone_name',
+      'delivery_area',
+    ]).trim();
+    final zone = _cleanReceiptText(zoneRaw);
+    final rawDeliveryFee = order['delivery_fee'];
+    final deliveryFee = rawDeliveryFee is num
+        ? rawDeliveryFee.toDouble()
+        : double.tryParse(rawDeliveryFee?.toString().trim() ?? '') ?? 0;
+    if (zone.isNotEmpty) {
+      final feeSuffix = deliveryFee > 0
+          ? ' | ${deliveryFee.toStringAsFixed(0)} د.ع'
+          : '';
+      rows.add(_receiptLabelValue(
+        tr('منطقة التوصيل', 'Delivery area', 'ناوچەی گەیاندن'),
+        '$zone$feeSuffix',
+        text,
+      ));
+    }
     if (customerPhone.isNotEmpty) {
       rows.add(_receiptLabelValue(tr('الهاتف', 'Phone', 'تەلەفۆن'), customerPhone, text));
     }

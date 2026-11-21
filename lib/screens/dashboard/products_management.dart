@@ -164,9 +164,9 @@ class _ProductsManagementPageState extends State<_ProductsManagementPage> {
   List<Map<String, dynamic>> get _visibleProducts {
     final q = _searchController.text.trim().toLowerCase();
     final selected = _selectedCategory;
-    if (selected == null) return const [];
-    final selectedId = selected['id']?.toString() ?? '';
-    final selectedName = (selected['name']?.toString() ?? '').trim().toLowerCase();
+    if (selected == null && _availability != 'unavailable') return const [];
+    final selectedId = selected?['id']?.toString() ?? '';
+    final selectedName = (selected?['name']?.toString() ?? '').trim().toLowerCase();
     var list = _products.where((p) {
       final name = (p['name']?.toString() ?? '').toLowerCase();
       final cat = (p['category_name']?.toString() ?? '').toLowerCase();
@@ -174,7 +174,8 @@ class _ProductsManagementPageState extends State<_ProductsManagementPage> {
       final sameCategory = productCategoryId.isNotEmpty
           ? productCategoryId == selectedId
           : cat.trim() == selectedName;
-      if (!sameCategory) return false;
+      // Unavailable overview spans every category, not only the selected one.
+      if (_availability != 'unavailable' && !sameCategory) return false;
       if (q.isNotEmpty && !name.contains(q) && !cat.contains(q)) return false;
       final available = p['is_available'] == true;
       if (_availability == 'available' && !available) return false;
@@ -403,7 +404,7 @@ class _ProductsManagementPageState extends State<_ProductsManagementPage> {
               Wrap(spacing:12,runSpacing:12,children:[
                 _MealStat(icon:_catalogIcon(businessType),label:_p55(context,'إجمالي المنتجات','کۆی بەرهەمەکان','Total products'),value:'${_products.length}',tone:AppColors.orange),
                 _MealStat(icon:Icons.check_circle_outline_rounded,label:_p55(context,'متاحة','بەردەست','Available'),value:'$available',tone:const Color(0xFF169447)),
-                _MealStat(icon:Icons.visibility_off_outlined,label:_p55(context,'غير متاحة','بەردەست نییە','Unavailable'),value:'${_products.length-available}',tone:const Color(0xFF4776D0)),
+                _MealStat(icon:Icons.visibility_off_outlined,label:_p55(context,'غير متاحة','بەردەست نییە','Unavailable'),value:'${_products.length-available}',tone:const Color(0xFF4776D0),onTap:(){_searchController.clear();setState(()=>_availability='unavailable');}),
                 _MealStat(icon:Icons.grid_view_rounded,label:_p55(context,'الأقسام','بەشەکان','Categories'),value:'${cats.length}',tone:const Color(0xFF7247C7)),
               ]),
               const SizedBox(height:16),
@@ -598,15 +599,15 @@ class _MealsHeader extends StatelessWidget {
 }
 
 class _MealStat extends StatelessWidget {
-  const _MealStat({required this.icon,required this.label,required this.value,required this.tone});
-  final IconData icon; final String label,value; final Color tone;
+  const _MealStat({required this.icon,required this.label,required this.value,required this.tone,this.onTap});
+  final IconData icon; final String label,value; final Color tone; final VoidCallback? onTap;
   @override Widget build(BuildContext context){
     final width=MediaQuery.sizeOf(context).width;
     final veryNarrow=width<350;
     final cardWidth=width>=900?210.0:veryNarrow?((width-30)/2).clamp(135.0,155.0).toDouble():165.0;
-    return Container(width:cardWidth,padding:EdgeInsets.all(veryNarrow?12:18),decoration:BoxDecoration(color:tone.withValues(alpha:.055),borderRadius:BorderRadius.circular(22),border:Border.all(color:tone.withValues(alpha:.14))),child:Row(children:[
+    return InkWell(onTap:onTap,borderRadius:BorderRadius.circular(22),child:Container(width:cardWidth,padding:EdgeInsets.all(veryNarrow?12:18),decoration:BoxDecoration(color:tone.withValues(alpha:.055),borderRadius:BorderRadius.circular(22),border:Border.all(color:tone.withValues(alpha:.14))),child:Row(children:[
       Container(width:veryNarrow?36:44,height:veryNarrow?36:44,decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(14)),child:Icon(icon,color:tone,size:veryNarrow?19:24)),SizedBox(width:veryNarrow?8:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(label,maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:veryNarrow?10.5:12,fontWeight:FontWeight.w700,color:const Color(0xFF4C525E))),Text(value,style:TextStyle(fontSize:veryNarrow?19:23,fontWeight:FontWeight.w900,color:tone))]))
-    ]));
+    ])));
   }
 }
 

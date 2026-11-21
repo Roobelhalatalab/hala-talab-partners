@@ -1646,6 +1646,30 @@ class _OrderDetailsDialogState extends State<_OrderDetailsDialog> {
                           ? 'استلام من المتجر'
                           : order['delivery_address'] as String? ?? '-',
                     ),
+                    if (!isPickup) ...[
+                      Builder(builder: (context) {
+                        final rawZone = [
+                          order['delivery_area_name'],
+                          order['delivery_zone_name'],
+                          order['delivery_zone'],
+                          order['zone_name'],
+                          order['delivery_area'],
+                        ].map((v) => v?.toString().trim() ?? '')
+                            .firstWhere((v) => v.isNotEmpty && v != 'null', orElse: () => '');
+                        if (rawZone.isEmpty) return const SizedBox.shrink();
+                        return _DetailRow(label: 'منطقة التوصيل', value: rawZone);
+                      }),
+                      Builder(builder: (context) {
+                        final rawFee = order['delivery_fee'];
+                        final fee = rawFee is num
+                            ? rawFee.toDouble()
+                            : double.tryParse(rawFee?.toString() ?? '') ?? 0;
+                        if (fee <= 0) return const SizedBox.shrink();
+                        final formatted = fee.toStringAsFixed(0).replaceAllMapped(
+                          RegExp(r'\B(?=(\d{3})+(?!\d))'), (m) => ',');
+                        return _DetailRow(label: 'أجرة التوصيل', value: '$formatted د.ع');
+                      }),
+                    ],
                     if ((order['notes'] as String?)?.isNotEmpty == true)
                       _DetailRow(
                         label: s.t('orderNotes'),

@@ -843,6 +843,25 @@ class _StoreOperationsSettingsPageState extends State<_StoreOperationsSettingsPa
             integerOnly: true,
           ),
           const SizedBox(height: 14),
+          // V7 delivery coverage is independent from the legacy free-text zones.
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.map_outlined, color: AppColors.orange),
+            title: const Text('مناطق التوصيل الجديدة', style: TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: const Text('تفعيل المناطق وتحديد أجرة التوصيل لكل منطقة'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              final storeId = (widget.store?['id'] ?? '').toString();
+              if (storeId.isEmpty) {
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذّر تحديد المتجر. أعد فتح الإعدادات.')));
+                return;
+              }
+              Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => _NewDeliveryCoveragePage(storeId: storeId),
+              ));
+            },
+          ),
+          const SizedBox(height: 10),
           TextField(controller: _deliveryZones, enabled: _deliveryAvailable, minLines: 4, maxLines: 7, decoration: InputDecoration(labelText: _tx('مناطق التوصيل', 'ناوچەکانی گەیاندن', 'Delivery zones'), hintText: _tx('اكتب كل منطقة في سطر مستقل', 'هەر ناوچەیەک لە هێڵێکی جیا', 'Enter one area per line'), prefixIcon: const Icon(Icons.map_outlined), alignLabelWithHint: true)),
         ]),
       ),
@@ -1018,4 +1037,148 @@ class _WorkingDayValue {
   bool enabled;
   String open;
   String close;
+}
+
+
+// Restored V7 delivery coverage editor. Uses the existing authenticated RPCs;
+// legacy delivery_zones and other store settings are intentionally untouched.
+class _NewDeliveryCoveragePage extends StatefulWidget {
+  const _NewDeliveryCoveragePage({required this.storeId});
+  final String storeId;
+
+  @override
+  State<_NewDeliveryCoveragePage> createState() => _NewDeliveryCoveragePageState();
+}
+
+class _NewDeliveryCoveragePageState extends State<_NewDeliveryCoveragePage> {
+  bool _loading = true;
+  bool _saving = false;
+  String? _error;
+  final List<Map<String, dynamic>> _areas = [];
+  final Map<String, TextEditingController> _fees = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    for (final controller in _fees.values) { controller.dispose(); }
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() { _loading = true; _error = null; });
+    try {
+      final client = Supabase.instance.client;
+      final results = await Future.wait<dynamic>([
+        client.rpc('hala_list_delivery_areas_v1'),
+        client.rpc('hala_get_my_delivery_coverage_v1', params: {'p_store_id': widget.storeId}),
+      ]);
+      final coverage = <String, Map<String, dynamic>>{};
+      for (final item in (results[1] as List)) {
+        final row = Map<String, dynamic>.from(item as Map);
+        coverage[row['area_id'].toString()] = row;
+      }
+      final loaded = <Map<String, dynamic>>[];
+      for (final item in (results[0] as List)) {
+        final area = Map<String, dynamic>.from(item as Map);
+        final id = area['area_id'].toString();
+        final existing = coverage[id];
+        if (existing != null) {
+          area.addAll(existing);
+        }
+        area['is_enabled'] = existing?['is_enabled'] == true;
+        area['delivery_fee'] = existing?['delivery_fee'] ?? 0;
+        loaded.add(area);
+      }
+      if (!mounted) return;
+      for (final controller in _fees.values) { controller.dispose(); }
+      _fees.clear();
+      for (final area in loaded) {
+        final id = area['area_id'].toString();
+        _fees[id] = TextEditingController(text: area['delivery_fee'].toString());
+      }
+      setState(() { _areas..clear()..addAll(loaded); _loading = false; });
+    } catch (e) {
+      if (mounted) setState(() { _error = e.toString(); _loading = false; });
+    }
+  }
+
+  Future<void> _save() async {
+    final fees = <String, double>{};
+    for (final area in _areas) {
+      final id = area['area_id'].toString();
+      final fee = double.tryParse((_fees[id]?.text ?? '').trim());
+      if (fee == null || !fee.isFinite || fee < 0) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تأكد من أجور التوصيل: يجب أن تكون أرقاماً غير سالبة.')));
+        return;
+      }
+      fees[id] = fee;
+    }
+    setState(() => _saving = true);
+    try {
+      final client = Supabase.instance.client;
+      for (final area in _areas) {
+        final id = area['area_id'].toString();
+        await client.rpc('hala_save_my_delivery_coverage_v1', params: {
+          'p_store_id': widget.storeId,
+          'p_area_id': id,
+          'p_enabled': area['is_enabled'] == true,
+          'p_delivery_fee': fees[id],
+        });
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ مناطق التوصيل')));
+      await _load();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('فشل حفظ المناطق: $e')));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('مناطق التوصيل الجديدة')),
+    body: _loading
+      ? const Center(child: CircularProgressIndicator())
+      : _error != null
+        ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('تعذّر تحميل مناطق التوصيل'),
+            Padding(padding: const EdgeInsets.all(12), child: Text(_error!, textAlign: TextAlign.center)),
+            TextButton(onPressed: _load, child: const Text('إعادة المحاولة')),
+          ]))
+        : _areas.isEmpty
+          ? const Center(child: Text('لا توجد مناطق توصيل متاحة'))
+          : ListView(padding: const EdgeInsets.all(16), children: [
+              for (final area in _areas) Card(child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text((area['area_name'] ?? area['zone_name'] ?? '').toString(),
+                      style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text((area['zone_name'] ?? '').toString()),
+                    value: area['is_enabled'] == true,
+                    onChanged: _saving ? null : (value) => setState(() => area['is_enabled'] = value),
+                  ),
+                  TextField(
+                    controller: _fees[area['area_id'].toString()],
+                    enabled: !_saving,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'أجرة التوصيل (دينار عراقي)', border: OutlineInputBorder()),
+                  ),
+                ]),
+              )),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _saving ? null : _save,
+                icon: const Icon(Icons.save_outlined),
+                label: Text(_saving ? 'جاري الحفظ...' : 'حفظ مناطق التوصيل'),
+              ),
+            ]),
+  );
 }
