@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'direct_thermal_printer_service.dart';
 import '../utils/order_item_variant.dart';
+import '../repositories/prize_management_repository.dart';
 
 class ReceiptPrinterSettings {
   const ReceiptPrinterSettings({
@@ -386,8 +387,43 @@ class ReceiptPrinterService {
       return result;
     }
     try {
+      // Optional, read-only enrichment. Preserve the original order and printer
+      // workflow if the prize RPC is absent, unavailable, or returns no prize.
+      Map<String, dynamic> receiptOrder = order;
+      if (!testPrint && orderId.isNotEmpty && order['prize_info'] == null) {
+        try {
+          final prize = await PrizeManagementRepository.instance
+              .orderPrizeMetadata(orderId)
+              .timeout(const Duration(seconds: 3));
+          if (prize != null) {
+            receiptOrder = {...order, 'prize_info': prize};
+          }
+        } catch (_) {
+          // Never block printing an ordinary order due to prize metadata.
+        }
+      }
+      // A status response can omit delivery coordinates. Re-read only the
+      // saved destination of this exact store/order, never the store's GPS.
+      final storeId = store?['id']?.toString() ?? '';
+      if (!testPrint && _driverLocationUrl(receiptOrder) == null &&
+          orderId.isNotEmpty && storeId.isNotEmpty) {
+        try {
+          final saved = await Supabase.instance.client
+              .from('orders')
+              .select('delivery_latitude,delivery_longitude')
+              .eq('id', orderId)
+              .eq('store_id', storeId)
+              .maybeSingle()
+              .timeout(const Duration(seconds: 3));
+          if (saved != null && _driverLocationUrl(saved) != null) {
+            receiptOrder = {...receiptOrder, ...saved};
+          }
+        } catch (_) {
+          // Missing location or connectivity must not block printing.
+        }
+      }
       final bytes = await _buildReceiptPdf(
-        order: order,
+        order: receiptOrder,
         store: store,
         settings: settings,
         appLanguage: appLanguage,
@@ -565,11 +601,11 @@ class ReceiptPrinterService {
       for (var copy = 0; copy < copiesPerTemplate; copy++) {
         // Compact thermal-roll estimate. Keep the QR fully inside the page,
         // but avoid the large blank tail after it. The height grows with items.
-        final hasLocationQr = !testPrint && _driverLocationUrl(order) != null;
+        final hasLocationQr = _receiptQrData(order, testPrint) != null;
         final estimatedMm = 94 +
             (items.length * 7) +
             (settings.showNotes ? 5 : 0) +
-            (hasLocationQr ? 36 : 0);
+            (hasLocationQr ? 48 : 0);
 
         if (settings.usesDirectPrinter) {
           // Thermal roll: keep a readable font and let the receipt grow vertically.
@@ -844,14 +880,40 @@ class ReceiptPrinterService {
     if (customerPhone.isNotEmpty) {
       rows.add(_receiptLabelValue(tr('الهاتف', 'Phone', 'تەلەفۆن'), customerPhone, text));
     }
+    final qrData = _receiptQrData(order, testPrint);
     if (settings.showAddress) {
+      final address = _cleanReceiptText(_firstText(order, const ['delivery_address']));
       rows.add(
         _receiptLabelValue(
           tr('العنوان', 'Address', 'ناونیشان'),
-          tr('امسح QR لعرض الموقع', 'Scan QR to view location', 'QR سکان بکە بۆ بینینی شوێن'),
+          testPrint
+              ? tr('رمز QR تجريبي', 'Test QR code', 'کۆدی QR تاقیکردنەوە')
+              : qrData != null
+                  ? tr('امسح QR لعرض الموقع', 'Scan QR to view location', 'QR سکان بکە بۆ بینینی شوێن')
+                  : address.isNotEmpty
+                      ? address
+                      : tr('الموقع غير متوفر', 'Location unavailable', 'شوێن بەردەست نییە'),
           text,
         ),
       );
+    }
+    // Keep the QR near the address, not at the potentially clipped tail.
+    // A white quiet zone helps thermal printers and phone cameras.
+    if (qrData != null) {
+      final qrSizeMm = settings.effectivePaperWidthMm <= 58 ? 27.0 : 32.0;
+      rows.add(pw.Center(
+        child: pw.Container(
+          color: PdfColors.white,
+          padding: pw.EdgeInsets.all(3 * PdfPageFormat.mm),
+          child: pw.BarcodeWidget(
+            barcode: pw.Barcode.qrCode(),
+            data: qrData,
+            width: qrSizeMm * PdfPageFormat.mm,
+            height: qrSizeMm * PdfPageFormat.mm,
+            drawText: false,
+          ),
+        ),
+      ));
     }
 
     rows.add(pw.Divider(color: lineColor));
@@ -939,6 +1001,36 @@ class ReceiptPrinterService {
       }
     }
 
+    // Prize metadata is optional. Never infer a free prize from a zero price.
+    // This only renders server-verified metadata supplied with the order;
+    // ordinary orders and printing transports remain unchanged.
+    final rawPrize = order['prize_info'];
+    if (!testPrint && rawPrize is Map) {
+      final prize = Map<String, dynamic>.from(rawPrize);
+      final prizeTitle = _cleanReceiptText(prize['prize_title']?.toString() ?? '');
+      final prizeCode = _cleanReceiptText(prize['prize_code']?.toString() ?? '');
+      final rawFreeItems = prize['free_items'];
+      final freeItems = rawFreeItems is List ? rawFreeItems : const [];
+      if (prizeTitle.isNotEmpty || prizeCode.isNotEmpty || freeItems.isNotEmpty) {
+        rows.add(pw.Divider(color: lineColor));
+        rows.add(text(tr('جائزة مسابقة', 'Contest prize', 'خەڵاتی پێشبڕکێ'), bold: true));
+        if (prizeTitle.isNotEmpty) rows.add(text(prizeTitle));
+        if (prizeCode.isNotEmpty) {
+          rows.add(text('${tr('رمز الكوبون', 'Prize code', 'کۆدی خەڵات')}: $prizeCode', bold: true));
+        }
+        for (final raw in freeItems) {
+          if (raw is! Map) continue;
+          final item = Map<String, dynamic>.from(raw);
+          final name = _cleanReceiptText(item['product_display_name']?.toString() ?? '');
+          if (name.isEmpty) continue;
+          final variant = _cleanReceiptText(item['variant_display_name']?.toString() ?? '');
+          final quantity = int.tryParse(item['quantity']?.toString() ?? '') ?? 0;
+          if (quantity <= 0) continue;
+          rows.add(text('$name${variant.isEmpty ? '' : ' / $variant'} ×$quantity — ${tr('مجاني', 'Free', 'بەخۆڕایی')}', size: fontSize - 1));
+        }
+      }
+    }
+
     if (settings.showNotes && note.isNotEmpty) {
       rows.add(pw.Divider(color: lineColor));
       rows.add(text('${tr('ملاحظة الطلب', 'Order note', 'تێبینی داواکاری')}: $note', size: fontSize + 1, bold: true));
@@ -948,24 +1040,6 @@ class ReceiptPrinterService {
       rows.add(_receiptLabelValue(tr('المجموع', 'Total', 'کۆی گشتی'), '${total.toStringAsFixed(0)} د.ع', text, bold: true));
     }
 
-    if (!testPrint) {
-      final locationUrl = _driverLocationUrl(order);
-      if (locationUrl != null) {
-        final qrSizeMm = settings.effectivePaperWidthMm <= 58 ? 27.0 : 32.0;
-        rows.add(pw.SizedBox(height: 0.15 * PdfPageFormat.mm));
-        rows.add(
-          pw.Center(
-            child: pw.BarcodeWidget(
-              barcode: pw.Barcode.qrCode(),
-              data: locationUrl,
-              width: qrSizeMm * PdfPageFormat.mm,
-              height: qrSizeMm * PdfPageFormat.mm,
-              drawText: false,
-            ),
-          ),
-        );
-      }
-    }
 
     return rows;
   }
@@ -1020,35 +1094,36 @@ class ReceiptPrinterService {
     );
   }
 
-  double? _orderCoordinate(Map<String, dynamic> order, List<String> keys) {
-    for (final key in keys) {
-      final raw = order[key];
-      if (raw is num) return raw.toDouble();
-      final parsed = double.tryParse(raw?.toString().trim() ?? '');
-      if (parsed != null) return parsed;
-    }
-    return null;
+  double? _orderCoordinate(dynamic raw) {
+    if (raw is num) return raw.toDouble();
+    return double.tryParse(raw?.toString().trim() ?? '');
+  }
+
+  String? _receiptQrData(Map<String, dynamic> order, bool testPrint) {
+    // Clearly distinguish the printer test from any actual customer location.
+    return testPrint ? 'Hala Talab - QR print test' : _driverLocationUrl(order);
   }
 
   String? _driverLocationUrl(Map<String, dynamic> order) {
-    final latitude = _orderCoordinate(order, const [
-      'delivery_latitude',
-      'customer_latitude',
-      'latitude',
-    ]);
-    final longitude = _orderCoordinate(order, const [
-      'delivery_longitude',
-      'customer_longitude',
-      'longitude',
-    ]);
-    if (latitude == null || longitude == null) return null;
-    if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
-      return null;
+    for (final pair in const [
+      ['delivery_latitude', 'delivery_longitude'],
+      ['customer_latitude', 'customer_longitude'],
+      ['latitude', 'longitude'],
+    ]) {
+      final latitude = _orderCoordinate(order[pair[0]]);
+      final longitude = _orderCoordinate(order[pair[1]]);
+      if (latitude == null || longitude == null ||
+          !latitude.isFinite || !longitude.isFinite ||
+          latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180 ||
+          (latitude == 0 && longitude == 0)) {
+        continue;
+      }
+      return Uri.https('waze.com', '/ul', {
+        'll': '$latitude,$longitude',
+        'navigate': 'yes',
+      }).toString();
     }
-    return Uri.https('waze.com', '/ul', {
-      'll': '$latitude,$longitude',
-      'navigate': 'yes',
-    }).toString();
+    return null;
   }
 
   static double? _comboReceiptNumber(dynamic value) {

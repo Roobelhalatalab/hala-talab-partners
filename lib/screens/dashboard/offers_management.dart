@@ -142,6 +142,14 @@ class _OffersManagementPageState extends State<_OffersManagementPage> with Singl
                     IconButton.filledTonal(onPressed: _load, tooltip: t.t('refreshNotifications'), icon: const Icon(Icons.refresh_rounded)),
                   ]),
           ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => const _PrizeContestsManagementPage(),
+            )),
+            icon: const Icon(Icons.emoji_events_outlined),
+            label: const Text('إدارة المسابقات والجوائز'),
+          ),
           const SizedBox(height: 18),
           Container(
             padding: EdgeInsets.all(compact ? 3 : 5),

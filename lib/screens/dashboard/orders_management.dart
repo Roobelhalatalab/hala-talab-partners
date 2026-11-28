@@ -1678,6 +1678,52 @@ class _OrderDetailsDialogState extends State<_OrderDetailsDialog> {
                   ],
                 ),
               ),
+              FutureBuilder<Map<String, dynamic>?>(
+                future: PrizeManagementRepository.instance.orderPrizeMetadata(
+                    order['id']?.toString() ?? ''),
+                builder: (context, snapshot) {
+                  final prize = snapshot.data;
+                  if (prize == null) return const SizedBox.shrink();
+                  final freeItems = prize['free_items'];
+                  final freeCount = freeItems is List ? freeItems.length : 0;
+                  return Container(
+                    margin: const EdgeInsets.only(top: 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF6EE),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('🎁 جائزة كوبون',
+                            style: TextStyle(fontWeight: FontWeight.bold)),
+                        if ((prize['prize_title']?.toString() ?? '').isNotEmpty)
+                          Text(prize['prize_title'].toString()),
+                        if ((prize['prize_code']?.toString() ?? '').isNotEmpty)
+                          _DetailRow(label: 'رمز الكوبون', value: prize['prize_code'].toString()),
+                        if (freeCount > 0) ...[
+                          const SizedBox(height: 8),
+                          const Text('المنتجات المجانية:',
+                              style: TextStyle(fontWeight: FontWeight.w600)),
+                          for (final item in freeItems)
+                            if (item is Map)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  '• ${item['product_display_name'] ?? 'منتج مجاني'}'
+                                  '${item['variant_id'] == null ? '' : ' — ${item['variant_display_name'] ?? 'حجم محدد'}'}'
+                                  ' × ${item['quantity'] ?? 0} — مجاني',
+                                ),
+                              ),
+                        ],
+                        // The actual prize discount is not separately persisted.
+                        // Never mislabel the order-wide discount as prize-only.
+                      ],
+                    ),
+                  );
+                },
+              ),
               const SizedBox(height: 20),
               Text(
                 s.t('orderItems'),
