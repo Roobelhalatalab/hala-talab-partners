@@ -233,8 +233,8 @@ class _PrizeContestsManagementPageState extends State<_PrizeContestsManagementPa
             padding: const EdgeInsets.all(12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (imageUrl.isNotEmpty)
-                ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(
-                  imageUrl, height: 135, fit: BoxFit.cover,
+                ClipRRect(borderRadius: BorderRadius.circular(12), child: PersistentNetworkImage(
+                  url: imageUrl, height: 135, fit: BoxFit.cover, cacheWidth: 1200,
                   errorBuilder: (_, _, _) => const Center(child: Text('تعذر عرض الصورة')))),
               Text(item['title']?.toString() ?? 'مسابقة', style: Theme.of(context).textTheme.titleMedium),
               Text(_prizeContestStatus(item)),

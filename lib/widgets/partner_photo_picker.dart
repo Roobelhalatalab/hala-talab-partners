@@ -11,9 +11,9 @@ Future<PlatformFile?> pickPartnerPhotoFromGallery() async {
   final XFile? photo = await ImagePicker().pickImage(
     source: ImageSource.gallery,
     requestFullMetadata: false,
-    maxWidth: 3000,
-    maxHeight: 3000,
-    imageQuality: 92,
+    maxWidth: 2000,
+    maxHeight: 2000,
+    imageQuality: 88,
   );
   if (photo == null) return null;
 
@@ -53,9 +53,9 @@ Future<PlatformFile?> pickPartnerPhotoWithCamera(BuildContext context) async {
   final XFile? photo = await ImagePicker().pickImage(
     source: source,
     requestFullMetadata: false,
-    maxWidth: 3000,
-    maxHeight: 3000,
-    imageQuality: 92,
+    maxWidth: 2000,
+    maxHeight: 2000,
+    imageQuality: 88,
   );
   if (photo == null) return null;
   final bytes = await photo.readAsBytes();

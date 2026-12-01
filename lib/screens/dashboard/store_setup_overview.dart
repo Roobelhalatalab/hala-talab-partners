@@ -1077,6 +1077,9 @@ class _DriverHomeScreenState extends State<_DriverHomeScreen> {
   Timer? _offerTimer;
   Timer? _driverNotificationsTimer;
   Timer? _driverActiveOrdersTimer;
+  int _activeOrdersReads = 0;
+  int _driverNotificationReads = 0;
+  int _driverLocationReads = 0;
   StreamSubscription<PartnerPushEvent>? _pushEventsSub;
 
   @override
@@ -1085,10 +1088,10 @@ class _DriverHomeScreenState extends State<_DriverHomeScreen> {
     _load();
     _refreshDriverNotifications();
     _refreshDriverLocation();
-    _driverNotificationsTimer = Timer.periodic(const Duration(seconds: 30), (_) => _refreshDriverNotifications());
+    _driverNotificationsTimer = Timer.periodic(const Duration(seconds: 30), (_) { if (_driverNotificationReads == 0) _refreshDriverNotifications(); });
     _driverActiveOrdersTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      _refreshActiveOrders();
-      if (_activeOrders.isNotEmpty) _refreshDriverLocation();
+      if (_activeOrdersReads == 0) _refreshActiveOrders();
+      if (_activeOrders.isNotEmpty && _driverLocationReads == 0) _refreshDriverLocation();
     });
     _pushEventsSub = PushNotificationService.instance.events.listen(_handlePushEvent);
     final pendingPush = PushNotificationService.instance.takePendingOpenedEvent();
@@ -1265,6 +1268,8 @@ class _DriverHomeScreenState extends State<_DriverHomeScreen> {
   }
 
   Future<void> _refreshActiveOrders() async {
+    if (!mounted) return;
+    _activeOrdersReads++;
     try {
       final activeOrders = await DriverDeliveryRepository.instance.getActiveAssignedOrders();
       if (!mounted) return;
@@ -1278,6 +1283,8 @@ class _DriverHomeScreenState extends State<_DriverHomeScreen> {
       });
     } catch (_) {
       // Keep the driver home usable if the RPC is temporarily unavailable.
+    } finally {
+      _activeOrdersReads--;
     }
   }
 
@@ -1311,6 +1318,8 @@ class _DriverHomeScreenState extends State<_DriverHomeScreen> {
   }
 
   Future<void> _refreshDriverNotifications() async {
+    if (!mounted) return;
+    _driverNotificationReads++;
     try {
       final enabled = await AuthService.instance.areDriverNotificationsEnabled();
       final count = enabled ? await DriverDeliveryRepository.instance.getUnreadDriverNotificationCount() : 0;
@@ -1323,6 +1332,8 @@ class _DriverHomeScreenState extends State<_DriverHomeScreen> {
       }
     } catch (_) {
       // Keep the home usable if notifications/support are temporarily unavailable.
+    } finally {
+      _driverNotificationReads--;
     }
   }
 
@@ -1354,6 +1365,8 @@ class _DriverHomeScreenState extends State<_DriverHomeScreen> {
   }
 
   Future<void> _refreshDriverLocation() async {
+    if (!mounted) return;
+    _driverLocationReads++;
     try {
       if (!await Geolocator.isLocationServiceEnabled()) return;
       var permission = await Geolocator.checkPermission();
@@ -1369,7 +1382,9 @@ class _DriverHomeScreenState extends State<_DriverHomeScreen> {
         _driverLatitude = position.latitude;
         _driverLongitude = position.longitude;
       });
-    } catch (_) {}
+    } catch (_) {} finally {
+      _driverLocationReads--;
+    }
   }
 
   Future<void> _openSupportInbox() async {

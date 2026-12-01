@@ -21,6 +21,7 @@ class _OrdersManagementPageState extends State<_OrdersManagementPage> {
   String _filter = 'pending';
   String _dateFilter = 'today';
   Timer? _refreshTimer;
+  int _ordersLoadsInFlight = 0;
   RealtimeChannel? _ordersChannel;
   final Set<String> _updatingOrderIds = <String>{};
   final Set<String> _printingOrderIds = <String>{};
@@ -122,6 +123,8 @@ class _OrdersManagementPageState extends State<_OrdersManagementPage> {
   }
 
   Future<void> _loadOrders({bool silent = false}) async {
+    if (!mounted || (silent && _ordersLoadsInFlight > 0)) return;
+    _ordersLoadsInFlight++;
     if (!silent && mounted) {
       setState(() {
         _loading = true;
@@ -129,8 +132,10 @@ class _OrdersManagementPageState extends State<_OrdersManagementPage> {
       });
     }
     try {
-      final store = await AuthService.instance.getCurrentStore();
-      final orders = await OrdersRepository.instance.getOrders();
+      final store = await AuthService.instance.getCurrentStore()
+          .timeout(const Duration(seconds: 15));
+      final orders = await OrdersRepository.instance.getOrders()
+          .timeout(const Duration(seconds: 15));
       if (!mounted) return;
       setState(() {
         _selfDelivery = store?['self_delivery'] == true;
@@ -138,10 +143,23 @@ class _OrdersManagementPageState extends State<_OrdersManagementPage> {
         _error = null;
       });
       unawaited(_loadPrintStates(orders));
+    } on TimeoutException {
+      if (!mounted) return;
+      setState(() => _error = _ordersLocalText(context,
+        'تأخر الاتصال بالخادم. حاول مرة أخرى.',
+        'پەیوەندی بە سێرڤەر دوا کەوت. دووبارە هەوڵ بدە.',
+        'Server response timed out. Please try again.'));
     } on PostgrestException catch (error) {
       if (!mounted) return;
       setState(() => _error = error.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _error = _ordersLocalText(context,
+        'تعذر تحميل الطلبات. حاول مرة أخرى.',
+        'بارکردنی داواکارییەکان سەرکەوتوو نەبوو.',
+        'Could not load orders. Please try again.'));
     } finally {
+      _ordersLoadsInFlight--;
       if (!silent && mounted) setState(() => _loading = false);
     }
   }

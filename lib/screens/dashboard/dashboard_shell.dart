@@ -97,7 +97,7 @@ class _AccountHomeScreenState extends State<_AccountHomeScreen> {
     unawaited(_checkNewPendingOrders());
     _alarmOrdersTimer = Timer.periodic(
       const Duration(seconds: 12), (_) => unawaited(_checkNewPendingOrders()));
-    _notificationsTimer = Timer.periodic(const Duration(seconds: 30), (_) => _refreshUnreadNotifications());
+    _notificationsTimer = Timer.periodic(const Duration(seconds: 30), (_) { if (_notificationReads == 0) _refreshUnreadNotifications(); });
   }
 
   @override
@@ -272,12 +272,18 @@ class _AccountHomeScreenState extends State<_AccountHomeScreen> {
     }
   }
 
+  int _notificationReads = 0;
+
   Future<void> _refreshUnreadNotifications() async {
+    if (!mounted) return;
+    _notificationReads++;
     try {
       final count = await AuthService.instance.getUnreadNotificationCount();
       if (mounted) setState(() => _unreadNotifications = count);
     } catch (_) {
       // The notifications table may not exist until the stage SQL is executed.
+    } finally {
+      _notificationReads--;
     }
   }
 

@@ -79,7 +79,11 @@ class _ReportsAnalyticsPageState extends State<_ReportsAnalyticsPage> {
 
   List<Map<String, dynamic>> get _periodOrders => _orders;
 
+  int _countRows(Iterable<Map<String, dynamic>> rows) => rows.fold<int>(0,
+      (sum, row) => sum + int.parse(row['order_count'].toString()));
+
   double _storeRevenue(Map<String, dynamic> order) {
+    if (order['store_revenue'] != null) return double.parse(order['store_revenue'].toString());
     final subtotal = (order['subtotal'] as num?)?.toDouble() ?? 0;
     final discount = (order['discount_amount'] as num?)?.toDouble() ?? 0;
     return (subtotal - discount).clamp(0, double.infinity).toDouble();
@@ -104,13 +108,15 @@ class _ReportsAnalyticsPageState extends State<_ReportsAnalyticsPage> {
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
     final orders = _periodOrders;
-    final delivered = orders.where((o) => o['status'] == 'delivered').toList();
-    final cancelled = orders.where((o) => const ['cancelled', 'rejected'].contains(o['status'])).length;
+    final delivered = orders.where((o) => const ['delivered', 'completed'].contains(o['status'])).toList();
+    final totalCount = _countRows(orders);
+    final deliveredCount = _countRows(delivered);
+    final cancelled = _countRows(orders.where((o) => const ['cancelled', 'canceled', 'rejected'].contains(o['status'])));
     final revenue = delivered.fold<double>(0, (sum, order) => sum + _storeRevenue(order));
     final discounts = delivered.fold<double>(0, (sum, order) => sum + _discount(order));
-    final activeOrders = orders.where((o) => !const ['delivered', 'cancelled', 'rejected'].contains(o['status'])).length;
-    final double average = delivered.isEmpty ? 0.0 : revenue / delivered.length;
-    final cancellationRate = orders.isEmpty ? 0.0 : cancelled * 100 / orders.length;
+    final activeOrders = totalCount - deliveredCount - cancelled;
+    final double average = delivered.isEmpty ? 0.0 : revenue / deliveredCount;
+    final cancellationRate = orders.isEmpty ? 0.0 : cancelled * 100 / totalCount;
     final rating = _reviews.isEmpty
         ? 0.0
         : _reviews.fold<double>(0, (sum, item) => sum + ((item['rating'] as num?)?.toDouble() ?? 0)) / _reviews.length;
@@ -316,7 +322,7 @@ class _ReportsAnalyticsPageState extends State<_ReportsAnalyticsPage> {
                         physics: const NeverScrollableScrollPhysics(),
                         children: [
                           _MetricCard(label: s.t('totalRevenue'), value: _money(revenue, s), icon: Icons.account_balance_wallet_rounded, accent: AppColors.orange),
-                          _MetricCard(label: s.t('totalOrdersMetric'), value: orders.length.toString(), icon: Icons.shopping_bag_rounded, accent: AppColors.green),
+                          _MetricCard(label: s.t('totalOrdersMetric'), value: totalCount.toString(), icon: Icons.shopping_bag_rounded, accent: AppColors.green),
                           _MetricCard(label: s.t('averageOrderValue'), value: _money(average, s), icon: Icons.pie_chart_rounded, accent: const Color(0xFF2563EB)),
                           _MetricCard(label: s.t('storeRatingMetric'), value: rating <= 0 ? '—' : rating.toStringAsFixed(1), icon: Icons.star_rounded, accent: const Color(0xFF7C3AED)),
                         ],
@@ -339,7 +345,7 @@ class _ReportsAnalyticsPageState extends State<_ReportsAnalyticsPage> {
                       }),
                       const SizedBox(height: 18),
                       _ReportSectionCard(
-                        title: s.t('topSellingProducts'),
+                        title: '${s.t('topSellingProducts')} — الطلبات المتاحة فقط',
                         child: products.isEmpty
                             ? _ReportEmpty(s: s)
                             : Column(children: products.take(8).map((item) => _TopProductRow(item: item, money: (value) => _money(value, s))).toList()),
@@ -356,7 +362,7 @@ class _ReportsAnalyticsPageState extends State<_ReportsAnalyticsPage> {
                           spacing: 12,
                           runSpacing: 12,
                           children: [
-                            _AnalyticsQuickChip(icon: Icons.task_alt_rounded, label: s.t('completedOrdersMetric'), value: delivered.length.toString()),
+                            _AnalyticsQuickChip(icon: Icons.task_alt_rounded, label: s.t('completedOrdersMetric'), value: deliveredCount.toString()),
                             _AnalyticsQuickChip(icon: Icons.pending_actions_rounded, label: s.t('activeOrdersMetric'), value: activeOrders.toString()),
                             _AnalyticsQuickChip(
                               icon: Icons.rate_review_rounded,
@@ -427,14 +433,14 @@ class _ReportsAnalyticsPageState extends State<_ReportsAnalyticsPage> {
   }
 
   List<Map<String, dynamic>> _dailyRevenue(List<Map<String, dynamic>> orders) {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc().add(const Duration(hours: 3));
     final daysToShow = _days == 7 ? 7 : 10;
     final result = <Map<String, dynamic>>[];
     for (var i = daysToShow - 1; i >= 0; i--) {
       final date = DateTime(now.year, now.month, now.day).subtract(Duration(days: i * (_days == 7 ? 1 : (_days / daysToShow).ceil())));
       final next = date.add(Duration(days: _days == 7 ? 1 : (_days / daysToShow).ceil()));
       final total = orders.where((order) {
-        final created = DateTime.tryParse(order['created_at']?.toString() ?? '')?.toLocal();
+        final created = DateTime.tryParse(order['report_day']?.toString() ?? '');
         return created != null && !created.isBefore(date) && created.isBefore(next);
       }).fold<double>(0, (sum, order) => sum + _storeRevenue(order));
       result.add({'label': '${date.day}/${date.month}', 'value': total});
@@ -446,7 +452,7 @@ class _ReportsAnalyticsPageState extends State<_ReportsAnalyticsPage> {
     final counts = <String, int>{};
     for (final order in orders) {
       final status = order['status']?.toString() ?? 'pending';
-      counts[status] = (counts[status] ?? 0) + 1;
+      counts[status] = (counts[status] ?? 0) + _countRows([order]);
     }
     return counts;
   }
@@ -456,7 +462,7 @@ class _ReportsAnalyticsPageState extends State<_ReportsAnalyticsPage> {
     for (final order in orders) {
       final raw = (order['payment_method']?.toString() ?? 'cash').trim().toLowerCase();
       final key = raw.isEmpty ? 'cash' : raw;
-      counts[key] = (counts[key] ?? 0) + 1;
+      counts[key] = (counts[key] ?? 0) + _countRows([order]);
     }
     return counts;
   }
@@ -501,6 +507,7 @@ class _MonthlyOrdersPageState extends State<_MonthlyOrdersPage> {
   bool _loading = true;
   String? _error;
   List<Map<String, dynamic>> _orders = const [];
+  Map<String, dynamic>? _counts;
 
   @override
   void initState() {
@@ -520,8 +527,9 @@ class _MonthlyOrdersPageState extends State<_MonthlyOrdersPage> {
         year: widget.year,
         month: widget.month,
       );
+      final counts = await ReportsRepository.instance.loadMonthlyOrderCounts(year: widget.year);
       if (!mounted) return;
-      setState(() => _orders = orders);
+      setState(() { _orders = orders; _counts = counts[widget.month - 1]; });
     } on PostgrestException catch (error) {
       if (!mounted) return;
       setState(() => _error = error.message);
@@ -559,25 +567,11 @@ class _MonthlyOrdersPageState extends State<_MonthlyOrdersPage> {
 
   @override
   Widget build(BuildContext context) {
-    final useInitialCounts = _loading && _orders.isEmpty;
-    final total = useInitialCounts
-        ? int.tryParse(widget.initialCounts['total']?.toString() ?? '') ?? 0
-        : _orders.length;
-    final completed = useInitialCounts
-        ? int.tryParse(widget.initialCounts['completed']?.toString() ?? '') ?? 0
-        : _orders.where((order) {
-            final status = order['status']?.toString().trim().toLowerCase() ?? '';
-            return status == 'delivered' || status == 'completed';
-          }).length;
-    final cancelled = useInitialCounts
-        ? int.tryParse(widget.initialCounts['cancelled']?.toString() ?? '') ?? 0
-        : _orders.where((order) {
-            final status = order['status']?.toString().trim().toLowerCase() ?? '';
-            return const {'cancelled', 'canceled', 'rejected'}.contains(status);
-          }).length;
-    final incomplete = useInitialCounts
-        ? int.tryParse(widget.initialCounts['incomplete']?.toString() ?? '') ?? 0
-        : total - completed - cancelled;
+    final counts = _counts ?? widget.initialCounts;
+    final total = int.parse(counts['total'].toString());
+    final completed = int.parse(counts['completed'].toString());
+    final cancelled = int.parse(counts['cancelled'].toString());
+    final incomplete = int.parse(counts['incomplete'].toString());
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FB),
@@ -623,7 +617,7 @@ class _MonthlyOrdersPageState extends State<_MonthlyOrdersPage> {
                     ),
                     const SizedBox(height: 12),
                     const Text(
-                      'كل شهر مستقل حسب تاريخ إنشاء الطلب. عند بداية الشهر الجديد يبدأ تقريره من صفر تلقائياً، وتبقى الأشهر السابقة محفوظة.',
+                      'الأرقام تشمل الطلبات المؤرشفة. التفاصيل تعرض الطلبات المتاحة فقط.',
                       style: TextStyle(color: AppColors.muted, fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(height: 14),
@@ -647,7 +641,7 @@ class _MonthlyOrdersPageState extends State<_MonthlyOrdersPage> {
                           children: [
                             Icon(Icons.receipt_long_outlined, size: 42, color: AppColors.muted),
                             SizedBox(height: 10),
-                            Text('لا توجد طلبات في هذا الشهر', style: TextStyle(fontWeight: FontWeight.w800)),
+                            Text('لا توجد تفاصيل طلبات متاحة في هذا الشهر', style: TextStyle(fontWeight: FontWeight.w800)),
                           ],
                         ),
                       )

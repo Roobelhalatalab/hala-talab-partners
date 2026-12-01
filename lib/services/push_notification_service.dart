@@ -269,41 +269,39 @@ class PushNotificationService with WidgetsBindingObserver {
     );
   }
 
+  int _retryGeneration = 0;
+
   Future<void> _registerCurrentTokenWithRetry() async {
+    final generation = ++_retryGeneration;
     _retryTimer?.cancel();
+    _retryTimer = null;
+    final userId = Supabase.instance.client.auth.currentUser?.id;
+    if (userId == null) return;
+    bool isCurrent() => generation == _retryGeneration &&
+        Supabase.instance.client.auth.currentUser?.id == userId;
 
-    // Real iPhones can take several seconds to expose the APNs token after a
-    // cold start, first install, permission change, or network handover. Keep
-    // retrying long enough to cover that window without blocking app startup.
+    // Only the latest auth/resume/token-refresh sequence may retry.
     const retryDelays = <Duration>[
-      Duration.zero,
-      Duration(seconds: 1),
-      Duration(seconds: 2),
-      Duration(seconds: 4),
-      Duration(seconds: 8),
-      Duration(seconds: 15),
+      Duration.zero, Duration(seconds: 1), Duration(seconds: 2),
+      Duration(seconds: 4), Duration(seconds: 8), Duration(seconds: 15),
     ];
-
-    for (var attempt = 0; attempt < retryDelays.length; attempt++) {
-      final delay = retryDelays[attempt];
+    for (final delay in retryDelays) {
       if (delay > Duration.zero) await Future<void>.delayed(delay);
+      if (!isCurrent()) return;
       final registered = await _registerCurrentToken();
-      if (registered) return;
+      if (!isCurrent() || registered) return;
     }
 
-    // A final delayed attempt also covers first-login flows where
-    // partner_profiles is committed after the auth event or APNs becomes
-    // available unusually late. Resume/token-refresh/auth events also trigger
-    // registration independently.
-    _retryTimer = Timer.periodic(const Duration(seconds: 60), (timer) {
-      unawaited(() async {
+    // Schedule the next attempt only after the previous one finishes.
+    void scheduleNext() {
+      if (!isCurrent()) return;
+      _retryTimer = Timer(const Duration(seconds: 60), () async {
+        if (!isCurrent()) return;
         final registered = await _registerCurrentToken();
-        if (registered) {
-          timer.cancel();
-          if (identical(_retryTimer, timer)) _retryTimer = null;
-        }
-      }());
-    });
+        if (isCurrent() && !registered) scheduleNext();
+      });
+    }
+    scheduleNext();
   }
 
   static const _installationIdPrefKey =
@@ -325,7 +323,34 @@ class PushNotificationService with WidgetsBindingObserver {
     return generated;
   }
 
+  Future<bool>? _registrationInFlight;
+  String? _registrationUserId;
+
   Future<bool> _registerCurrentToken() async {
+    final userId = Supabase.instance.client.auth.currentUser?.id;
+    if (userId == null) return false;
+    final active = _registrationInFlight;
+    if (active != null) {
+      final sameUser = _registrationUserId == userId;
+      final result = await active;
+      if (sameUser &&
+          Supabase.instance.client.auth.currentUser?.id == userId) {
+        return result;
+      }
+      return false;
+    }
+    _registrationUserId = userId;
+    final work = _registerCurrentTokenOnce();
+    _registrationInFlight = work;
+    try {
+      return await work;
+    } finally {
+      _registrationInFlight = null;
+      _registrationUserId = null;
+    }
+  }
+
+  Future<bool> _registerCurrentTokenOnce() async {
     if (!_supportsFcm) return false;
     try {
       final user = Supabase.instance.client.auth.currentUser;
@@ -389,6 +414,8 @@ class PushNotificationService with WidgetsBindingObserver {
               ? 'android'
               : defaultTargetPlatform.name.toLowerCase();
 
+      if (Supabase.instance.client.auth.currentUser?.id != user.id) return false;
+
       // Stage 208 Fix 4: register one row per physical app installation. The
       // server RPC atomically rotates the token for THIS installation only and
       // never deletes tokens belonging to the same Store account on other
@@ -401,7 +428,11 @@ class PushNotificationService with WidgetsBindingObserver {
           'p_token': token,
           'p_installation_id': installationId,
         });
-      } catch (rpcError) {
+      } on PostgrestException catch (rpcError) {
+        // A timeout, overload or authorization failure is NOT a missing RPC.
+        // Do not issue another write during the same failure.
+        if (rpcError.code != 'PGRST202') rethrow;
+        if (Supabase.instance.client.auth.currentUser?.id != user.id) return false;
         debugPrint(
           'Multi-device push RPC unavailable; using compatibility registration: '
           '$rpcError',
@@ -445,6 +476,7 @@ class PushNotificationService with WidgetsBindingObserver {
 
   Future<void> dispose() async {
     WidgetsBinding.instance.removeObserver(this);
+    ++_retryGeneration;
     _retryTimer?.cancel();
     _iosSetupRetryTimer?.cancel();
     await _authSub?.cancel();
