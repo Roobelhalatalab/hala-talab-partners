@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'session_role_policy.dart';
 
 class AuthService {
   AuthService._();
@@ -312,41 +313,66 @@ class AuthService {
     final normalizedRequested = requestedRole == null
         ? null
         : (requestedRole == 'driver' ? 'driver' : 'business');
-    late final String authoritativeRole;
-    try {
-      final currentRoleResult = await _client.rpc('get_current_account_role');
-      final unifiedRole = currentRoleResult?.toString().trim().toLowerCase() ?? 'unknown';
-      if (unifiedRole == 'unknown' || unifiedRole == 'unregistered' || unifiedRole == 'anonymous') {
-        throw const AuthException('account_role_unknown');
+    final userId = _client.auth.currentUser?.id;
+    if (userId == null) throw const AuthException('partner_not_signed_in');
+    final ready = await _client.auth.getSession().timeout(const Duration(seconds: 8));
+    if (ready == null || ready.user.id != userId || _client.auth.currentUser?.id != userId) {
+      throw const AuthException('partner_session_changed');
+    }
+    final roleAccessToken = _client.auth.currentSession?.accessToken;
+    final currentRoleResult = await _client.rpc('get_current_account_role')
+        .timeout(const Duration(seconds: 8));
+    final unifiedRole = currentRoleResult?.toString().trim().toLowerCase();
+    if (_client.auth.currentUser?.id != userId) {
+      throw const AuthException('partner_session_changed');
+    }
+    final decision = sessionRoleDecision(unifiedRole, const {'business', 'driver'});
+    if (decision == SessionRoleDecision.retry) {
+      throw const AuthException('account_role_unknown');
+    }
+    if (decision == SessionRoleDecision.incompatible) {
+      if (_client.auth.currentSession?.accessToken != roleAccessToken) {
+        throw const AuthException('partner_session_changed');
       }
-      if (unifiedRole != 'business' && unifiedRole != 'driver') {
-        throw AuthException('account_role_mismatch:$unifiedRole');
-      }
-      authoritativeRole = await getAuthoritativePartnerRole();
-      if (authoritativeRole != unifiedRole) {
-        throw AuthException('account_role_mismatch:$unifiedRole');
-      }
-    } catch (_) {
-      await clearActivePartnerRole();
-      if (_client.auth.currentSession != null) {
-        await _client.auth.signOut();
-      }
-      rethrow;
+      await _client.auth.signOut(scope: SignOutScope.local);
+      throw AuthException('account_role_mismatch:$unifiedRole');
+    }
+    final authoritativeRole = await getAuthoritativePartnerRole()
+        .timeout(const Duration(seconds: 8));
+    if (_client.auth.currentUser?.id != userId || roleAccessToken == null ||
+        _client.auth.currentSession?.accessToken != roleAccessToken ||
+        authoritativeRole != unifiedRole) {
+      // Conflicting or missing profile evidence is not a confirmed revocation.
+      throw const AuthException('partner_role_unverified');
     }
 
     final preferences = await SharedPreferences.getInstance();
-    final pendingSocialRole = preferences.getString('pending_social_role');
-    final expectedRole = normalizedRequested ?? pendingSocialRole;
-
-    if (expectedRole != null && expectedRole != authoritativeRole) {
-      await preferences.remove('pending_social_role');
-      await clearActivePartnerRole();
-      await _client.auth.signOut();
+    if (_client.auth.currentUser?.id != userId ||
+        _client.auth.currentSession?.accessToken != roleAccessToken) {
+      throw const AuthException('partner_session_changed');
+    }
+    // A stored legacy social-login selection is not evidence that a current
+    // phone/PIN session is invalid. Only a role explicitly requested in this
+    // login attempt may trigger a mismatch; both server role checks above
+    // must still succeed before the dashboard can open.
+    if (normalizedRequested != null && normalizedRequested != authoritativeRole) {
+      if (_client.auth.currentSession?.accessToken != roleAccessToken) {
+        throw const AuthException('partner_session_changed');
+      }
+      await _client.auth.signOut(scope: SignOutScope.local);
       throw AuthException('partner_role_mismatch:$authoritativeRole');
     }
 
     await preferences.remove('pending_social_role');
+    if (_client.auth.currentUser?.id != userId ||
+        _client.auth.currentSession?.accessToken != roleAccessToken) {
+      throw const AuthException('partner_session_changed');
+    }
     await setActivePartnerRole(authoritativeRole);
+    if (_client.auth.currentUser?.id != userId ||
+        _client.auth.currentSession?.accessToken != roleAccessToken) {
+      throw const AuthException('partner_session_changed');
+    }
     return authoritativeRole;
   }
 

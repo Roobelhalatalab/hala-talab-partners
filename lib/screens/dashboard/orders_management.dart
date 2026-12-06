@@ -1,7 +1,7 @@
 part of 'partner_dashboard.dart';
 
 String _ordersLocalText(BuildContext context, String ar, String ku, String en) {
-  final code = Localizations.localeOf(context).languageCode.toLowerCase();
+  final code = AppStrings.of(context).languageCode.toLowerCase();
   if (code.startsWith('ku')) return ku;
   if (code.startsWith('en')) return en;
   return ar;
@@ -289,7 +289,8 @@ class _OrdersManagementPageState extends State<_OrdersManagementPage> {
       });
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(s.t('orderUpdated'))));
-      if (status == 'ready' && order['status'] == 'pending') {
+      if (order['status'] == 'pending' &&
+          (status == 'ready' || (status == 'preparing' && _isPickupOrder(order)))) {
         final printerSettings = await ReceiptPrinterService.instance.loadSettings();
         if (printerSettings.autoPrintAfterAccept) {
           final currentOrder = <String, dynamic>{...order, ...updated, 'status': status};
@@ -878,7 +879,9 @@ class _OrderCard extends StatelessWidget {
       _OrderInfo(icon: Icons.person_outline_rounded, text: customer),
       _OrderInfo(
         icon: isPickup ? Icons.storefront_outlined : Icons.location_on_outlined,
-        text: isPickup ? 'استلام من المتجر' : address,
+        text: isPickup
+            ? '${_ordersLocalText(context, 'سفري', 'وەرگرتن لە فرۆشگا', 'Pickup')} • ${pickupOrderTime(order, language: AppStrings.of(context).languageCode) ?? '—'}'
+            : address,
         onTap: isPickup ? null : () => _openOrderLocation(context),
         interactive: !isPickup,
       ),
@@ -1054,6 +1057,7 @@ class _OrderCard extends StatelessWidget {
                       isPrinting: isPrinting,
                       hasPrinted: printState?['success'] == true,
                       allowStoreDelivery: allowStoreDelivery,
+                      isPickup: isPickup,
                     ),
                   ] else
                     Row(
@@ -1080,6 +1084,7 @@ class _OrderCard extends StatelessWidget {
                           isPrinting: isPrinting,
                           hasPrinted: printState?['success'] == true,
                           allowStoreDelivery: allowStoreDelivery,
+                      isPickup: isPickup,
                         ),
                       ],
                     ),
@@ -1102,6 +1107,7 @@ class _OrderPrimaryActions extends StatelessWidget {
     required this.isPrinting,
     required this.hasPrinted,
     required this.allowStoreDelivery,
+    required this.isPickup,
   });
 
   final String status;
@@ -1111,6 +1117,7 @@ class _OrderPrimaryActions extends StatelessWidget {
   final bool isPrinting;
   final bool hasPrinted;
   final bool allowStoreDelivery;
+  final bool isPickup;
 
   @override
   Widget build(BuildContext context) {
@@ -1137,7 +1144,7 @@ class _OrderPrimaryActions extends StatelessWidget {
             ),
           ),
           FilledButton.icon(
-            onPressed: isUpdating ? null : () => onStatusChanged('ready'),
+            onPressed: isUpdating ? null : () => onStatusChanged(isPickup ? 'preparing' : 'ready'),
             icon: const Icon(Icons.check_rounded),
             label: Text(s.t('acceptOrder')),
             style: FilledButton.styleFrom(
@@ -1159,11 +1166,20 @@ class _OrderPrimaryActions extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
             ),
           ),
-        if (status == 'ready' && allowStoreDelivery)
+        if (isPickup && const ['accepted', 'preparing'].contains(status))
+          FilledButton.icon(
+            onPressed: isUpdating ? null : () => onStatusChanged('ready'),
+            icon: const Icon(Icons.shopping_bag_outlined),
+            label: Text(_ordersLocalText(context, 'جاهز للاستلام', 'ئامادەی وەرگرتن', 'Ready for pickup')),
+            style: FilledButton.styleFrom(backgroundColor: AppColors.orange),
+          ),
+        if (status == 'ready' && (allowStoreDelivery || isPickup))
           FilledButton.icon(
             onPressed: isUpdating ? null : () => onStatusChanged('delivered'),
             icon: const Icon(Icons.task_alt_rounded),
-            label: Text(_ordersLocalText(context, 'تم التسليم', 'گەیەندرا', 'Delivered')),
+            label: Text(isPickup
+                ? _ordersLocalText(context, 'تم الاستلام', 'وەرگیرا', 'Collected')
+                : _ordersLocalText(context, 'تم التسليم', 'گەیەندرا', 'Delivered')),
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFF2563EB),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
@@ -1236,7 +1252,7 @@ class _OrderItemsPreview extends StatelessWidget {
               border: Border.all(color: const Color(0xFFFFE1CC)),
             ),
             child: Text(
-              '$quantity× $name',
+              '${orderItemQuantityLabel(item, quantity)} × $name',
               style: const TextStyle(
                 color: AppColors.orangeDark,
                 fontWeight: FontWeight.w800,
@@ -1291,7 +1307,7 @@ class _FulfillmentBadge extends StatelessWidget {
           ),
           const SizedBox(width: 6),
           Text(
-            isPickup ? 'استلام' : 'توصيل',
+            isPickup ? _ordersLocalText(context, 'سفري', 'وەرگرتن', 'Pickup') : 'توصيل',
             style: TextStyle(
               color: color,
               fontWeight: FontWeight.w900,
@@ -1304,17 +1320,7 @@ class _FulfillmentBadge extends StatelessWidget {
   }
 }
 
-bool _isPickupOrder(Map<String, dynamic> order) {
-  final type = (order['fulfillment_type'] ??
-          order['order_type'] ??
-          order['delivery_type'] ??
-          '')
-      .toString()
-      .toLowerCase();
-  return type.contains('pickup') ||
-      type.contains('collection') ||
-      type.contains('استلام');
-}
+bool _isPickupOrder(Map<String, dynamic> order) => isPickupOrder(order);
 
 String _formatOrderTime(DateTime date) {
   final now = DateTime.now();
@@ -1659,11 +1665,18 @@ class _OrderDetailsDialogState extends State<_OrderDetailsDialog> {
                       copyPhone: true,
                     ),
                     _DetailRow(
-                      label: s.t('orderAddress'),
+                      label: isPickup
+                          ? _ordersLocalText(context, 'نوع الطلب', 'جۆری داواکاری', 'Order type')
+                          : s.t('orderAddress'),
                       value: isPickup
-                          ? 'استلام من المتجر'
+                          ? _ordersLocalText(context, 'استلام من المحل – سفري', 'وەرگرتن لە فرۆشگا', 'Store pickup')
                           : order['delivery_address'] as String? ?? '-',
                     ),
+                    if (isPickup)
+                      _DetailRow(
+                        label: _ordersLocalText(context, 'وقت الاستلام', 'کاتی وەرگرتن', 'Pickup time'),
+                        value: pickupOrderTime(order, language: AppStrings.of(context).languageCode) ?? '—',
+                      ),
                     if (!isPickup) ...[
                       Builder(builder: (context) {
                         final rawZone = [
@@ -1844,7 +1857,7 @@ class _OrderDetailsDialogState extends State<_OrderDetailsDialog> {
                       children: [
                         _orderProductImage(item),
                         Container(
-                          width: 42,
+                          width: orderItemIsHalfKg(item) ? 76 : 42,
                           height: 42,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
@@ -1852,7 +1865,7 @@ class _OrderDetailsDialogState extends State<_OrderDetailsDialog> {
                             borderRadius: BorderRadius.circular(13),
                           ),
                           child: Text(
-                            '$quantity×',
+                            orderItemIsHalfKg(item) ? orderItemQuantityLabel(item, quantity) : '$quantity×',
                             style: const TextStyle(
                               color: AppColors.orangeDark,
                               fontWeight: FontWeight.w900,
@@ -1881,7 +1894,7 @@ class _OrderDetailsDialogState extends State<_OrderDetailsDialog> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                '${s.t('unitPrice')}: ${unitPrice.toStringAsFixed(0)} د.ع',
+                                '${s.t('unitPrice')}${orderItemIsHalfKg(item) ? ' / 0.5 كغم' : ''}: ${unitPrice.toStringAsFixed(0)} د.ع',
                                 style: const TextStyle(
                                   color: AppColors.muted,
                                   fontSize: 12,

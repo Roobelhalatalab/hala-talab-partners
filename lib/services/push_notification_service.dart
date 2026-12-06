@@ -125,6 +125,8 @@ class PushNotificationService with WidgetsBindingObserver {
             Supabase.instance.client.auth.onAuthStateChange.listen((state) {
           if (state.session == null) return;
           unawaited(_registerCurrentTokenWithRetry());
+        }, onError: (Object error, StackTrace stack) {
+          debugPrint('Partner push auth stream: ${error.runtimeType}');
         });
         _messagingListenersAttached = true;
       }
@@ -211,6 +213,8 @@ class PushNotificationService with WidgetsBindingObserver {
       _authSub = Supabase.instance.client.auth.onAuthStateChange.listen((state) {
         if (state.session == null) return;
         unawaited(_registerCurrentTokenWithRetry());
+      }, onError: (Object error, StackTrace stack) {
+        debugPrint('Partner push auth stream: ${error.runtimeType}');
       });
     } catch (error, stack) {
       debugPrint('Partner push setup failed: $error');

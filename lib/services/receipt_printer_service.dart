@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'direct_thermal_printer_service.dart';
 import '../utils/order_item_variant.dart';
+import '../utils/order_fulfillment.dart';
 import '../repositories/prize_management_repository.dart';
 
 class ReceiptPrinterSettings {
@@ -405,7 +406,7 @@ class ReceiptPrinterService {
       // A status response can omit delivery coordinates. Re-read only the
       // saved destination of this exact store/order, never the store's GPS.
       final storeId = store?['id']?.toString() ?? '';
-      if (!testPrint && _driverLocationUrl(receiptOrder) == null &&
+      if (!testPrint && !isPickupOrder(receiptOrder) && _driverLocationUrl(receiptOrder) == null &&
           orderId.isNotEmpty && storeId.isNotEmpty) {
         try {
           final saved = await Supabase.instance.client
@@ -867,7 +868,14 @@ class ReceiptPrinterService {
     final deliveryFee = rawDeliveryFee is num
         ? rawDeliveryFee.toDouble()
         : double.tryParse(rawDeliveryFee?.toString().trim() ?? '') ?? 0;
-    if (zone.isNotEmpty) {
+    final pickup = !testPrint && isPickupOrder(order);
+    if (pickup) {
+      rows.add(_receiptLabelValue(tr('نوع الطلب', 'Order type', 'جۆری داواکاری'),
+          tr('استلام من المحل – سفري', 'Store pickup', 'وەرگرتن لە فرۆشگا'), text));
+      rows.add(_receiptLabelValue(tr('وقت الاستلام', 'Pickup time', 'کاتی وەرگرتن'),
+          pickupOrderTime(order, language: language) ?? '—', text));
+    }
+    if (!pickup && zone.isNotEmpty) {
       final feeSuffix = deliveryFee > 0
           ? ' | ${deliveryFee.toStringAsFixed(0)} د.ع'
           : '';
@@ -881,7 +889,7 @@ class ReceiptPrinterService {
       rows.add(_receiptLabelValue(tr('الهاتف', 'Phone', 'تەلەفۆن'), customerPhone, text));
     }
     final qrData = _receiptQrData(order, testPrint);
-    if (settings.showAddress) {
+    if (settings.showAddress && !pickup) {
       final address = _cleanReceiptText(_firstText(order, const ['delivery_address']));
       rows.add(
         _receiptLabelValue(
@@ -972,7 +980,7 @@ class ReceiptPrinterService {
           pw.Row(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
-              pw.SizedBox(width: 10 * PdfPageFormat.mm, child: text('$quantity', size: fontSize + 0.5, bold: true)),
+              pw.SizedBox(width: (orderItemIsHalfKg(item) ? 16 : 10) * PdfPageFormat.mm, child: text(orderItemQuantityLabel(item, quantity), size: fontSize + 0.5, bold: true)),
               pw.Expanded(child: text(name, size: fontSize + 0.5, bold: true)),
               if (showPrices)
                 pw.SizedBox(
@@ -1101,7 +1109,8 @@ class ReceiptPrinterService {
 
   String? _receiptQrData(Map<String, dynamic> order, bool testPrint) {
     // Clearly distinguish the printer test from any actual customer location.
-    return testPrint ? 'Hala Talab - QR print test' : _driverLocationUrl(order);
+    return testPrint ? 'Hala Talab - QR print test'
+        : isPickupOrder(order) ? null : _driverLocationUrl(order);
   }
 
   String? _driverLocationUrl(Map<String, dynamic> order) {

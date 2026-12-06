@@ -51,3 +51,13 @@ String orderItemDisplayName(Map<String, dynamic> item) {
   if (normalizedProduct.contains(normalizedVariant)) return productName;
   return '$productName - $variant';
 }
+
+
+bool orderItemIsHalfKg(Map<String, dynamic> item) =>
+    (item['product_name'] ?? item['name'] ?? '').toString().endsWith(' [0.5 كغم]');
+
+String orderItemQuantityLabel(Map<String, dynamic> item, int quantity) {
+  if (!orderItemIsHalfKg(item)) return quantity.toString();
+  final kg = quantity / 2;
+  return '${kg % 1 == 0 ? kg.toInt() : kg} كغم';
+}

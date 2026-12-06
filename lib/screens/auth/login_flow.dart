@@ -84,8 +84,22 @@ class _PartnerLoginScreenState extends State<PartnerLoginScreen> {
         pin: _pinController.text,
         role: _roleName,
       );
-      final authoritative = await AuthService.instance.validateCurrentSessionRole(requestedRole: _roleName);
-      if (authoritative != _roleName) throw StateError('ROLE_MISMATCH_${authoritative.toUpperCase()}');
+      // OTP already established a session. The root AuthGate verifies it
+      // before opening the dashboard; a temporary failure must not ask for PIN.
+      try {
+        final authoritative = await AuthService.instance.validateCurrentSessionRole(requestedRole: _roleName);
+        if (authoritative != _roleName) throw StateError('ROLE_MISMATCH_${authoritative.toUpperCase()}');
+      } catch (error) {
+        if (AuthService.instance.currentSession == null ||
+            error.toString().contains('role_mismatch') ||
+            error.toString().contains('ROLE_MISMATCH')) {
+          rethrow;
+        }
+        if (!mounted) return;
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        AuthService.instance.refreshAuthGate();
+        return;
+      }
       await AuthService.instance.unlockCurrentSession();
       if (!mounted) return;
       Navigator.of(context).popUntil((route) => route.isFirst);

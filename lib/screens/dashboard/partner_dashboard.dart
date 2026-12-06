@@ -20,6 +20,7 @@ import '../../repositories/reports_repository.dart';
 import '../../repositories/ratings_repository.dart';
 import '../../repositories/store_operations_repository.dart';
 import '../../services/auth_service.dart';
+import '../../services/session_role_policy.dart';
 import '../../services/phone_pin_partner_auth_service.dart';
 import '../../services/maps_service.dart';
 import '../../services/push_notification_service.dart';
@@ -30,6 +31,7 @@ import '../../widgets/image_crop_editor.dart';
 import '../../widgets/partner_photo_picker.dart';
 import '../../widgets/persistent_network_image.dart';
 import '../../utils/order_item_variant.dart';
+import '../../utils/order_fulfillment.dart';
 import '../auth/auth_flow.dart' show LanguageMenu;
 
 part 'dashboard_shell.dart';
@@ -603,6 +605,10 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
   Future<void> _loadData() async {
     if (mounted) setState(() { _loading = true; _loadError = null; });
     try {
+      final userId = AuthService.instance.currentSession?.user.id;
+      if (userId == null) {
+        throw const AuthException('partner_not_signed_in');
+      }
       final startup = await Future.wait<dynamic>([
         AuthService.instance.getCurrentProfile().timeout(const Duration(seconds: 12)),
         if (widget.activeRole == null)
@@ -615,14 +621,25 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
       if (loadedProfile == null) {
         throw const AuthException('partner_role_missing');
       }
-      _profile = <String, dynamic>{...loadedProfile};
-      final profileRole = _profile!['role']?.toString();
-      if (profileRole != resolvedRole) {
-        await AuthService.instance.signOut();
-        throw const AuthException('partner_role_mismatch');
+      // A conflicting or stale dashboard profile is not proof of revocation.
+      // Keep the session, but do not open either dashboard until verified.
+      if (!partnerDashboardIdentityMatches(
+        expectedUserId: userId,
+        currentUserId: AuthService.instance.currentSession?.user.id,
+        profileUserId: loadedProfile['id']?.toString(),
+        verifiedRole: resolvedRole,
+        profileRole: loadedProfile['role']?.toString(),
+      )) {
+        throw const AuthException('partner_role_unverified');
       }
+      _profile = <String, dynamic>{...loadedProfile};
       if (_profile?['role'] == 'business') {
         _store = await AuthService.instance.getCurrentStore().timeout(const Duration(seconds: 12));
+        if (const bool.fromEnvironment('HT_PICKUP_REVIEW', defaultValue: true) &&
+            _store?['id'] != null && AuthService.instance.currentSession?.user.id == userId) {
+          // Do not make dashboard access depend on a newly deployed RPC.
+          unawaited(_registerPickupCapability(_store!['id'].toString(), userId));
+        }
         _driverQuickSetupComplete = false;
         _driverAccessAllowed = true;
         _driverApprovalRequired = false;
@@ -642,11 +659,24 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
         _driverApprovalRequired = access['approval_required'] == true;
         _driverReviewStatus = access['review_status']?.toString() ?? 'pending';
       }
+      if (AuthService.instance.currentSession?.user.id != userId) {
+        throw const AuthException('partner_session_changed');
+      }
     } catch (error) {
+      // Never show an old or partially loaded dashboard after a failed check.
+      _profile = null;
+      _store = null;
       _loadError = error.toString();
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _registerPickupCapability(String storeId, String expectedUser) async {
+    if (AuthService.instance.currentSession?.user.id != expectedUser) return;
+    try {
+      await Supabase.instance.client.rpc('ht_register_pickup_capability_v1', params: {'p_store_id': storeId}).timeout(const Duration(seconds: 8));
+    } catch (_) { /* Delivery remains available; pickup stays server-gated. */ }
   }
 
   Future<void> _logout() async {
@@ -662,7 +692,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     if (_loading) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    if (_loadError != null && _profile == null) {
+    if (_loadError != null) {
       final s = AppStrings.of(context);
       return Scaffold(
         body: SafeArea(

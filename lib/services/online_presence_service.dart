@@ -30,6 +30,8 @@ class OnlinePresenceService with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _authSubscription = _client.auth.onAuthStateChange.listen((_) {
       unawaited(_syncPresence());
+    }, onError: (Object error, StackTrace stack) {
+      debugPrint('Partner presence auth stream: ${error.runtimeType}');
     });
 
     await _syncPresence();

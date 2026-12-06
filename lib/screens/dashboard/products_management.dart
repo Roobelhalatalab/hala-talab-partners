@@ -811,6 +811,13 @@ class _ProductWizardDialogState extends State<_ProductWizardDialog> {
     _available=p?['is_available']!=false;
     _type=p?['product_type']?.toString()??(_isDrinkCatalog(businessType)?'drink':(_isFoodCatalog(businessType)?'single':'product'));
     _unit=p?['unit']?.toString()??'piece';
+    if (_unit == 'pack' && _sizeLabel.text == 'نصف كيلو' &&
+        double.tryParse(_weightValue.text) == 0.5 && p?['weight_unit'] == 'kg' &&
+        double.tryParse(_minQuantity.text) == 1 && double.tryParse(_quantityStep.text) == 1 &&
+        _name.text.endsWith(' [0.5 كغم]')) {
+      _unit = 'half_kg';
+      _name.text = _name.text.substring(0, _name.text.length - ' [0.5 كغم]'.length);
+    }
     _weightUnit=p?['weight_unit']?.toString()??'g';
     _trackStock=p?['track_stock']==true;
     _imageUrl=p?['image_url']?.toString(); _imagePath=p?['image_path']?.toString(); _loadCatalogMeta();
@@ -1065,9 +1072,31 @@ class _ProductWizardDialogState extends State<_ProductWizardDialog> {
       return;
     }
     final name = _name.text.trim();
+    final half = _unit == 'half_kg';
+    if (name.contains(' [0.5 كغم]')) {
+      setState(() => _saveError = _p55(context, 'اكتب اسم المنتج فقط بدون علامة نصف الكيلو.', 'تەنها ناوی بەرهەم بنووسە.', 'Enter the product name without the reserved half-kg suffix.'));
+      return;
+    }
+    if (half && (_sizeLabel.text != 'نصف كيلو' ||
+        double.tryParse(_weightValue.text) != 0.5 || _weightUnit != 'kg' ||
+        double.tryParse(_minQuantity.text) != 1 ||
+        double.tryParse(_quantityStep.text) != 1)) {
+      setState(() => _saveError = _p55(context, 'إعدادات نصف الكيلو غير صحيحة. أعد فتح المنتج.', 'ڕێکخستنەکان هەڵەن.', 'Invalid half-kg configuration. Reopen the product.'));
+      return;
+    }
+    final stock = double.tryParse(_stock.text.trim());
+    if (half && (_useVariants || _usePackagesOnly || (_trackStock &&
+        (stock == null || !stock.isFinite || stock < 0 || stock != stock.truncateToDouble())))) {
+      setState(() => _saveError = _p55(context, 'نصف الكيلو: استخدم منتجاً بسيطاً ومخزوناً بعدد أنصاف الكيلو الصحيح.', 'بەرهەمی سادە و ژمارەی تەواوی نیو کیلۆ بەکاربهێنە.', 'Half kg: use a simple product and whole half-kg stock units.'));
+      return;
+    }
     final category = _category.text.trim();
     final categoryId = _selectedCategoryId;
     final parsedBasePrice = double.tryParse(_price.text.trim());
+    if (half && (parsedBasePrice == null || !parsedBasePrice.isFinite || parsedBasePrice < 0 || parsedBasePrice != parsedBasePrice.truncateToDouble())) {
+      setState(() => _saveError = _p55(context, 'أدخل سعر نصف الكيلو بالدينار الصحيح.', 'نرخی نیو کیلۆ بنووسە.', 'Enter the half-kg price in whole IQD.'));
+      return;
+    }
     final variantError = _validateVariants();
     // The SQL v4 deliberately rejects reusing the name of an omitted historic
     // variant. Explain this before uploading images or starting a DB save.
@@ -1234,7 +1263,7 @@ class _ProductWizardDialogState extends State<_ProductWizardDialog> {
       // its variants. Storage uploads themselves are not transactional.
       final saved = await ProductsRepository.instance.saveProduct(
         productId: widget.product?['id']?.toString(),
-        name: name,
+        name: half ? '$name [0.5 كغم]' : name,
         description: _description.text,
         price: effectivePrice,
         categoryId: categoryId,
@@ -1250,7 +1279,7 @@ class _ProductWizardDialogState extends State<_ProductWizardDialog> {
         brand: _brand.text,
         barcode: _barcode.text,
         sku: _sku.text,
-        unit: _unit,
+        unit: half ? 'pack' : _unit,
         trackStock: _trackStock,
         stockQuantity: double.tryParse(_stock.text.trim()),
         sizeLabel: _sizeLabel.text,
@@ -1519,8 +1548,23 @@ class _ProductWizardDialogState extends State<_ProductWizardDialog> {
   Widget _uploadPlaceholder()=>Column(mainAxisAlignment:MainAxisAlignment.center,children:[const Icon(Icons.add_photo_alternate_outlined,size:48,color:AppColors.orange),const SizedBox(height:8),Text(_p55(context,'إضافة صورة المنتج','زیادکردنی وێنەی بەرهەم','Add product image'),style:const TextStyle(fontWeight:FontWeight.w900)),const SizedBox(height:4),Text(_p55(context,'يفضل صورة واضحة وجذابة • حتى 5MB','وێنەیەکی ڕوون و جوان • تا 5MB','Prefer a clear attractive image • up to 5MB'),style:const TextStyle(color:AppColors.muted,fontSize:12))]);
 
   void _applySimpleSellingUnit(String unit){
+    // Do not reinterpret an existing product ID or previously saved cart.
+    if (widget.product != null && (unit == 'half_kg' || _unit == 'half_kg') && unit != _unit) {
+      setState(() => _saveError = _p55(context, 'أضف منتجاً جديداً عند تغيير طريقة البيع إلى نصف كيلو أو منها.', 'بەرهەمێکی نوێ زیاد بکە.', 'Create a new product when changing to or from half-kg selling.'));
+      return;
+    }
     setState((){
+      final wasHalf = _unit == 'half_kg';
       _unit=unit;
+      if (wasHalf && unit != 'half_kg') _weightValue.clear();
+      if (unit == 'half_kg') {
+        _weightUnit = 'kg';
+        _weightValue.text = '0.5';
+        _sizeLabel.text = 'نصف كيلو';
+        _minQuantity.text = '1';
+        _quantityStep.text = '1';
+        return;
+      }
       if(unit=='kg'||unit=='g'||unit=='l'||unit=='ml') _weightUnit=unit;
       if(unit=='kg'||unit=='l'){
         _minQuantity.text='0.5';
@@ -1567,7 +1611,7 @@ class _ProductWizardDialogState extends State<_ProductWizardDialog> {
     final food=_isFoodCatalog(businessType);
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       _SectionTitle(title:_p55(context,'التفاصيل والسعر','وردەکاری و نرخ','Details & price')),
-      _field(_price,_p55(context,(_useVariants||_usePackagesOnly)?'السعر الأساسي (اختياري مع الخيارات)':'السعر *',(_useVariants||_usePackagesOnly)?'نرخی سەرەکی (ئارەزوومەندانە)':'نرخ *',(_useVariants||_usePackagesOnly)?'Base price (optional with options)':'Price *'),hint:'0',keyboard:const TextInputType.numberWithOptions(decimal:true)),
+      _field(_price,_unit=='half_kg'?_p55(context,'سعر نصف كيلو *','نرخی نیو کیلۆ *','Price per half kg *'):_p55(context,(_useVariants||_usePackagesOnly)?'السعر الأساسي (اختياري مع الخيارات)':'السعر *',(_useVariants||_usePackagesOnly)?'نرخی سەرەکی (ئارەزوومەندانە)':'نرخ *',(_useVariants||_usePackagesOnly)?'Base price (optional with options)':'Price *'),hint:'0',keyboard:const TextInputType.numberWithOptions(decimal:true)),
 
       Container(
         margin:const EdgeInsets.only(bottom:16),
@@ -1583,8 +1627,10 @@ class _ProductWizardDialogState extends State<_ProductWizardDialog> {
             _simpleSellingChoice(value:'pack',icon:Icons.inventory_2_outlined,label:_p55(context,'عبوة / مجموعة','پاکەت','Pack')),
             _simpleSellingChoice(value:'box',icon:Icons.all_inbox_outlined,label:_p55(context,'صندوق','سندوق','Box')),
             _simpleSellingChoice(value:'kg',icon:Icons.scale_outlined,label:_p55(context,'بالكيلو','بە کیلۆ','Per kg')),
+            _simpleSellingChoice(value:'half_kg',icon:Icons.scale_outlined,label:_p55(context,'بنصف كيلو','بە نیو کیلۆ','Per half kg')),
             _simpleSellingChoice(value:'l',icon:Icons.local_drink_outlined,label:_p55(context,'باللتر','بە لیتر','Per liter')),
           ]),
+          if(_unit=='half_kg') Text(_p55(context,'السعر لنصف كيلو؛ الكمية 0.5، 1، 1.5 كغم وهكذا.','نرخ بۆ نیو کیلۆیە.','Price per 0.5 kg; quantity 0.5, 1, 1.5 kg and so on.')),
           if(_unit=='kg'||_unit=='l')...[
             const SizedBox(height:12),
             Container(
@@ -1620,7 +1666,7 @@ class _ProductWizardDialogState extends State<_ProductWizardDialog> {
           title:Text(_p55(context,'عندي كمية محددة بالمخزن','بڕێکی دیاریکراوم هەیە','I have limited stock'),style:const TextStyle(fontWeight:FontWeight.w900)),
           subtitle:Text(_p55(context,'فعّلها فقط إذا تريد يتوقف المنتج لما تخلص الكمية.','تەنها ئەگەر بڕەکە سنووردارە چالاکی بکە.','Enable only if the product should stop when stock runs out.')),
         ),
-        if(_trackStock)_field(_stock,_p55(context,'شكد الكمية الموجودة؟','بڕی بەردەست','How much is in stock?'),hint:'0',keyboard:const TextInputType.numberWithOptions(decimal:true)),
+        if(_trackStock)_field(_stock,_unit=='half_kg'?_p55(context,'المخزون: عدد أنصاف الكيلو (مثال 10 = 5 كغم)','ژمارەی نیو کیلۆ','Stock: number of half-kg portions'):_p55(context,'شكد الكمية الموجودة؟','بڕی بەردەست','How much is in stock?'),hint:'0',keyboard:const TextInputType.numberWithOptions(decimal:true)),
       ],
 
       _field(_tags,_p55(context,'وسوم المنتج (اختياري)','تاگەکان','Product tags (optional)'),hint:_p55(context,'مثال: الأكثر طلبًا، جديد، عرض','نموونە: زۆر داواکراو، نوێ','Example: Popular, New, Offer')),

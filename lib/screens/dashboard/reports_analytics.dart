@@ -987,7 +987,7 @@ class _TopProductRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text('${s.t('soldQuantity')}: ${item['quantity']}', style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+                    Text('${s.t('soldQuantity')}: ${_halfKgReportQuantity(item)}', style: const TextStyle(color: AppColors.muted, fontSize: 12)),
                     const SizedBox(height: 2),
                     Text(money((item['revenue'] as num).toDouble()), style: const TextStyle(fontWeight: FontWeight.w900, color: AppColors.green)),
                   ],
@@ -995,7 +995,7 @@ class _TopProductRow extends StatelessWidget {
               : Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text('${s.t('soldQuantity')}: ${item['quantity']}', style: const TextStyle(color: AppColors.muted)),
+                    Text('${s.t('soldQuantity')}: ${_halfKgReportQuantity(item)}', style: const TextStyle(color: AppColors.muted)),
                     const SizedBox(width: 18),
                     Text(money((item['revenue'] as num).toDouble()), style: const TextStyle(fontWeight: FontWeight.w900, color: AppColors.green)),
                   ],
@@ -1084,4 +1084,11 @@ class _ReportEmpty extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 34),
         child: Column(children: [const Icon(Icons.query_stats_rounded, size: 56, color: Color(0xFFB6BBC5)), const SizedBox(height: 12), Text(s.t('noReportData'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)), const SizedBox(height: 6), Text(s.t('reportDataHint'), textAlign: TextAlign.center, style: const TextStyle(color: AppColors.muted))]),
       );
+}
+
+String _halfKgReportQuantity(Map item) {
+  final n = item['quantity'];
+  if (!(item['name'] ?? '').toString().endsWith(' [0.5 كغم]') || n is! num) return '$n';
+  final kg = n / 2;
+  return '${kg % 1 == 0 ? kg.toInt() : kg} كغم';
 }

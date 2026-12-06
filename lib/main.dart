@@ -49,6 +49,14 @@ Future<void> main() async {
     publishableKey: SupabaseConfig.publishableKey,
   );
 
+  Supabase.instance.client.auth.onAuthStateChange.listen((state) {
+    if (state.event == AuthChangeEvent.signedOut) {
+      debugPrint('HALA_AUTH partners signedOut: ${state.signOutReason?.name ?? "unknown"}');
+    }
+  }, onError: (Object error, StackTrace stack) {
+    debugPrint('HALA_AUTH partners stream error: ${error.runtimeType}');
+  });
+
   // Stage 214 iOS: lightweight foreground Presence for the admin online counter.
   // This does not touch push notifications, orders, printing, or maps.
   unawaited(OnlinePresenceService.instance.initialize());

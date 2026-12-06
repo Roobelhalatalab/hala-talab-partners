@@ -168,6 +168,7 @@ class _AuthGateState extends State<AuthGate> {
       builder: (context, revision, _) {
         if (_lockRevision != revision || _lockFuture == null) {
           _lockRevision = revision;
+          _roleFuture = null;
           _lockFuture = AuthService.instance.isQuickLocked();
           _lockedRoleFuture = null;
           _lockedRoleUserId = null;
@@ -175,8 +176,8 @@ class _AuthGateState extends State<AuthGate> {
         return StreamBuilder<AuthState>(
         stream: _authChanges,
         builder: (context, snapshot) {
-          final session = snapshot.data?.session ??
-              Supabase.instance.client.auth.currentSession;
+          // The live SDK session is authoritative; a stream snapshot may be stale.
+          final session = Supabase.instance.client.auth.currentSession;
           if (session != null) {
             return FutureBuilder<bool>(
               future: _lockFuture,
@@ -218,8 +219,7 @@ class _AuthGateState extends State<AuthGate> {
                 if (_validatedUserId != userId || _roleFuture == null) {
                   _validatedUserId = userId;
                   _roleFuture = AuthService.instance
-                      .validateCurrentSessionRole()
-                      .timeout(const Duration(seconds: 12));
+                      .validateCurrentSessionRole();
                 }
                 return FutureBuilder<String>(
                   future: _roleFuture,
@@ -228,13 +228,13 @@ class _AuthGateState extends State<AuthGate> {
                       return const _AuthTransitionScreen();
                     }
                     if (roleSnapshot.hasError || roleSnapshot.data == null) {
-                      debugPrint('Role validation failed: ${roleSnapshot.error}');
-                      return PartnerRoleSelectionScreen(
-                        currentLocale: widget.currentLocale,
-                        onLocaleChanged: widget.onLocaleChanged,
-                      );
+                      debugPrint('Role validation temporarily unavailable: ${roleSnapshot.error.runtimeType}');
+                      return _AuthRetryScreen(onRetry: () {
+                        setState(() { _roleFuture = null; });
+                      });
                     }
                     return PartnerDashboardScreen(
+                      key: ValueKey(userId),
                       currentLocale: widget.currentLocale,
                       onLocaleChanged: widget.onLocaleChanged,
                       activeRole: roleSnapshot.data,
@@ -279,4 +279,23 @@ class _AuthTransitionScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+class _AuthRetryScreen extends StatelessWidget {
+  const _AuthRetryScreen({required this.onRetry});
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(body: SafeArea(child: Center(
+    child: Padding(padding: const EdgeInsets.all(24), child: Column(
+      mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.wifi_off_rounded, size: 40),
+        const SizedBox(height: 16),
+        const Text('تعذر التحقق من جلسة الدخول مؤقتاً. حاول مرة أخرى دون إدخال PIN.',
+          textAlign: TextAlign.center),
+        const SizedBox(height: 16),
+        FilledButton(onPressed: onRetry, child: const Text('إعادة المحاولة')),
+      ],
+    )),
+  )));
 }
