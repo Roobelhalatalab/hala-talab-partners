@@ -590,7 +590,7 @@ class _ProductOfferEditorDialogState extends State<_ProductOfferEditorDialog> {
           );
         }),
         const Text('اختر الأصناف المشمولة بالعرض', style: TextStyle(fontWeight: FontWeight.bold)),
-        const Text('إذا اخترت صنفاً واحداً ينطبق الخصم على كل قطعة. وإذا اخترت عدة أصناف فهي مجموعة كومبو ولا يكتمل الخصم إلا بوجود جميع الأصناف معاً. تكرار المجموعة يكرر الخصم.', style: TextStyle(fontSize: 12)),
+        const Text('الخصم يُطبّق على الأصناف والكميات المحددة في العرض. عند اكتمال المجموعة يتكرر الخصم لكل مجموعة كاملة، والكمية الإضافية بسعرها الطبيعي.', style: TextStyle(fontSize: 12)),
         if (_loading) const LinearProgressIndicator(),
         if (!_loading && _products.isEmpty) const Text('ماكو أصناف متاحة'),
         if (!_loading) SizedBox(height: 290, child: ListView(

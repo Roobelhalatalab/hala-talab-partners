@@ -1817,7 +1817,7 @@ class _OrderDetailsDialogState extends State<_OrderDetailsDialog> {
                                     _orderProductImage(line),
                                     Expanded(child: Text('$qty × ${orderItemDisplayName(line)}',
                                       style: const TextStyle(fontWeight: FontWeight.w700))),
-                                    Text('${(qty * unit).toStringAsFixed(0)} د.ع'),
+                                    Text('${formatOfferAmount(qty * unit)} د.ع'),
                                   ]),
                                   if (description.isNotEmpty)
                                     Text(description, style: const TextStyle(
@@ -1831,13 +1831,13 @@ class _OrderDetailsDialogState extends State<_OrderDetailsDialog> {
                           }),
                           const Divider(),
                           if (discount > 0) ...[
-                            Text('${originalTotal.toStringAsFixed(0)} د.ع',
+                            Text('${formatOfferAmount(originalTotal)} د.ع',
                               style: const TextStyle(decoration: TextDecoration.lineThrough,
                                 color: AppColors.muted)),
-                            Text('خصم ${discount.toStringAsFixed(0)} د.ع',
+                            Text('خصم ${formatOfferAmount(discount)} د.ع',
                               style: const TextStyle(color: AppColors.orangeDark)),
                           ],
-                          Text('بعد الخصم: ${savedTotal.toStringAsFixed(0)} د.ع',
+                          Text('بعد الخصم: ${formatOfferAmount(savedTotal)} د.ع',
                             style: const TextStyle(fontWeight: FontWeight.w900)),
                         ],
                       ),

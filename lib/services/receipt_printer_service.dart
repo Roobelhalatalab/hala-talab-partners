@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'direct_thermal_printer_service.dart';
 import '../utils/order_item_variant.dart';
+import '../utils/offer_display_lines.dart';
 import '../utils/order_fulfillment.dart';
 import '../repositories/prize_management_repository.dart';
 
@@ -957,18 +958,27 @@ class ReceiptPrinterService {
           ));
           // Display discount as information only; never change final totals.
           double comboDiscount = 0;
+          double comboTotal = 0;
           for (final comboLine in items) {
             if ((comboLine['product_offer_id']?.toString().trim() ?? '') != comboId) continue;
             final discountedUnit = _comboReceiptNumber(comboLine['unit_price'] ?? comboLine['price']) ?? 0;
             final originalUnit = _comboReceiptNumber(comboLine['original_unit_price']) ?? discountedUnit;
             final lineQuantity = _comboReceiptNumber(comboLine['quantity']) ?? 1;
+            comboTotal += discountedUnit * lineQuantity;
             if (originalUnit > discountedUnit) {
               comboDiscount += (originalUnit - discountedUnit) * lineQuantity;
             }
           }
+          if (showPrices) {
+            rows.add(text(
+              '${tr('مجموع العرض', 'Offer total', 'کۆی ئۆفەر')}: ${formatOfferAmount(comboTotal)} د.ع',
+              size: fontSize - 1,
+              bold: true,
+            ));
+          }
           if (comboDiscount > 0 && showPrices) {
             rows.add(text(
-              '${tr('خصم الكومبو', 'Combo discount', 'داشکاندنی کۆمبۆ')}: ${comboDiscount.toStringAsFixed(0)} د.ع',
+              '${tr('خصم الكومبو', 'Combo discount', 'داشکاندنی کۆمبۆ')}: ${formatOfferAmount(comboDiscount)} د.ع',
               size: fontSize - 1,
             ));
           }
@@ -985,7 +995,7 @@ class ReceiptPrinterService {
               if (showPrices)
                 pw.SizedBox(
                   width: 25 * PdfPageFormat.mm,
-                  child: text('${(price * quantity).toStringAsFixed(0)} د.ع', bold: true, align: pw.TextAlign.left),
+                  child: text('${comboId.isEmpty ? (price * quantity).toStringAsFixed(0) : formatOfferAmount(price * quantity)} د.ع', bold: true, align: pw.TextAlign.left),
                 ),
             ],
           ),
